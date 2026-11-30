@@ -677,6 +677,7 @@
       '[class*="Prompt"]',
       '.FormattedText',
       '.TermText',
+      'main [role="heading"]',
       'main h1',
       'main h2',
       'main h3'
@@ -757,6 +758,7 @@
       '[class*="Question"]',
       '.FormattedText',
       '.TermText',
+      'main [role="heading"]',
       'main h1',
       'main h2',
       'main h3'

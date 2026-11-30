@@ -70,6 +70,8 @@ test('extractSetIdFromUrl extracts ID from standard and localized Quizlet URLs',
   assert.equal(matcher.extractSetIdFromUrl('https://quizlet.com/849201923/biology-ch1-flash-cards/'), '849201923');
   assert.equal(matcher.extractSetIdFromUrl('https://quizlet.com/vn/12345678/test'), '12345678');
   assert.equal(matcher.extractSetIdFromUrl('https://quizlet.com/latest'), null);
+  assert.equal(matcher.extractSetIdFromUrl('https://quizlet.live/123456'), null);
+  assert.equal(matcher.extractSetIdFromUrl('https://quizlet.com/live/123456'), null);
 });
 
 test('pickBestOption matches Japanese multi-line definition with short kanji/kana', () => {
