@@ -41,7 +41,7 @@
   async function getActiveQuizletTab() {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
-    if (tab && tab.url && tab.url.includes('quizlet.com')) {
+    if (tab && tab.url && (tab.url.includes('quizlet.com') || tab.url.includes('quizlet.live'))) {
       return tab;
     }
     return null;
@@ -164,9 +164,11 @@
   }
 
   async function saveSettingsAndSync() {
+    const existing = await chrome.storage.local.get(['qqaSettings']);
     await chrome.storage.local.set({
       qqaActiveSetId: state.activeSetId,
       qqaSettings: {
+        ...(existing.qqaSettings || {}),
         autoEnabled: state.autoEnabled,
         delayMs: state.delayMs
       }

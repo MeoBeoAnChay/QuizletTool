@@ -306,7 +306,7 @@
     });
   }
 
-  async function solveMatchMode() {
+  async function solveMatchMode(allowEarlyStop = false) {
     const tiles = Sel.findMatchTiles();
     if (tiles.length < 2) return false;
 
@@ -323,7 +323,7 @@
 
     setStatus(`Match: Tìm thấy ${pairs.length} cặp, đang ghép...`);
     for (const pair of pairs) {
-      if (!state.autoEnabled && state.isBusy === false) break;
+      if (allowEarlyStop && !state.autoEnabled) break;
       const tileA = tiles[pair.tileA.id]?.element;
       const tileB = tiles[pair.tileB.id]?.element;
       if (tileA && tileB && Sel.isVisible(tileA) && Sel.isVisible(tileB)) {
@@ -332,12 +332,82 @@
         if (!state.highlightOnly) {
           Sel.simulateClick(tileA);
           await sleep(Math.max(100, Math.floor(state.delayMs * 0.45)));
+          if (allowEarlyStop && !state.autoEnabled) break;
           Sel.simulateClick(tileB);
           await sleep(Math.max(150, Math.floor(state.delayMs * 0.6)));
         }
       }
     }
     return true;
+  }
+
+  async function solveLiveMode(force = false) {
+    const liveQ = Sel.findLiveQuestion(document);
+    if (!liveQ) {
+      if (!force) setStatus('Live: Đang chờ câu hỏi tiếp theo...');
+      return force ? false : 'waiting';
+    }
+
+    const sig = `LIVE:${liveQ.promptText}|||${liveQ.options.map((o) => o.text).join('|')}`;
+    if (!force && sig === state.lastSignature && Date.now() - state.lastSolvedAt < 2000) {
+      return 'waiting';
+    }
+
+    const picked = Matcher.pickBestOption(
+      liveQ.promptText,
+      liveQ.options.map((o) => o.text),
+      state.cards,
+      0.55
+    );
+
+    if (picked) {
+      clearHighlights();
+      const targetEl = liveQ.options[picked.index].element;
+      targetEl.classList.add('qqa-highlight-answer');
+      setStatus(`Live: "${picked.option}" (${Math.round(picked.score * 100)}%)`);
+      state.lastSignature = sig;
+      state.lastSolvedAt = Date.now();
+      if (!state.highlightOnly) {
+        await sleep(Math.min(state.delayMs, 200));
+        Sel.simulateClick(targetEl);
+      }
+      return true;
+    }
+
+    // In Quizlet Live Team mode, the correct option may be on a teammate's screen.
+    // Never click a random/wrong option because that resets the team streak!
+    state.lastSignature = sig;
+    state.lastSolvedAt = Date.now();
+    setStatus('Live: Đáp án nằm ở màn hình đồng đội (không click).');
+    return force ? false : 'waiting';
+  }
+
+  async function solveBlastMode(force = false) {
+    const blastQ = Sel.findBlastQuestion(document, solvedElements);
+    if (!blastQ) {
+      return force ? false : 'waiting';
+    }
+
+    const picked = Matcher.pickBestOption(
+      blastQ.promptText,
+      blastQ.targets.map((t) => t.text),
+      state.cards,
+      0.55
+    );
+
+    if (picked) {
+      const targetEl = blastQ.targets[picked.index].element;
+      clearHighlights();
+      targetEl.classList.add('qqa-highlight-answer');
+      solvedElements.add(targetEl);
+      setStatus(`Blast: Bắn "${picked.option}" (${Math.round(picked.score * 100)}%)`);
+      if (!state.highlightOnly) {
+        Sel.simulateClick(targetEl);
+      }
+      return true;
+    }
+
+    return force ? false : 'waiting';
   }
 
   async function solveCurrentStep(force = false) {
@@ -352,7 +422,15 @@
       state.mode = Sel.detectMode();
 
       if (state.mode === 'match') {
-        return await solveMatchMode();
+        return await solveMatchMode(!force);
+      }
+
+      if (state.mode === 'live') {
+        return await solveLiveMode(force);
+      }
+
+      if (state.mode === 'blast') {
+        return await solveBlastMode(force);
       }
 
       // 1. Check True / False (Test mode)
@@ -360,7 +438,7 @@
       if (tf) {
         const sig = `TF:${tf.textA}|||${tf.textB}`;
         if (!force && sig === state.lastSignature && Date.now() - state.lastSolvedAt < 2500) {
-          return;
+          return 'waiting';
         }
         const check = Matcher.checkTrueFalsePair(tf.textA, tf.textB, state.cards);
         if (check.confident) {
@@ -385,7 +463,7 @@
       if (mcq) {
         const sig = `MCQ:${mcq.promptText}|||${mcq.options.map((o) => o.text).join('|')}`;
         if (!force && sig === state.lastSignature && Date.now() - state.lastSolvedAt < 2500) {
-          return;
+          return 'waiting';
         }
         const picked = Matcher.pickBestOption(
           mcq.promptText,
@@ -418,7 +496,7 @@
       if (written) {
         const sig = `WRITTEN:${written.promptText}`;
         if (!force && sig === state.lastSignature && Date.now() - state.lastSolvedAt < 2500) {
-          return;
+          return 'waiting';
         }
         const cands = Matcher.findCandidates(written.promptText, state.cards, 0.55);
         if (cands.length > 0) {
@@ -510,7 +588,7 @@
     }
     state.mode = Sel.detectMode();
     if (state.mode === 'set' || state.mode === 'flashcards') {
-      setStatus('Hãy vào chế độ Learn, Test, Match hoặc Write rồi bấm Bắt đầu.');
+      setStatus('Hãy vào chế độ Learn, Test, Match, Live hoặc Blast rồi bấm Bắt đầu.');
       return;
     }
 
@@ -522,16 +600,28 @@
     if (autoLoopRunning) return;
     autoLoopRunning = true;
     let emptyTicks = 0;
-    const maxEmptyTicks = (state.mode === 'test' || state.mode === 'match') ? 2 : 5;
+    const isContinuousGame = state.mode === 'live' || state.mode === 'blast';
+    const maxEmptyTicks = isContinuousGame
+      ? Infinity
+      : state.mode === 'match'
+        ? 10
+        : state.mode === 'test'
+          ? 2
+          : 5;
 
     try {
       while (state.autoEnabled) {
         const solved = await solveCurrentStep(false);
         if (!state.autoEnabled) break;
 
-        if (solved) {
+        if (solved === 'waiting') {
+          await sleep(state.mode === 'blast' ? 150 : 300);
+        } else if (solved) {
           emptyTicks = 0;
-          await sleep(Math.max(150, state.delayMs));
+          const waitMs = state.mode === 'blast'
+            ? Math.max(120, Math.min(state.delayMs, 350))
+            : Math.max(150, state.delayMs);
+          await sleep(waitMs);
         } else {
           emptyTicks++;
           if (emptyTicks >= maxEmptyTicks) {

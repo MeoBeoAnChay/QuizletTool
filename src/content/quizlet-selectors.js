@@ -27,7 +27,10 @@
   }
 
   function detectMode() {
+    const host = window.location.hostname.toLowerCase();
     const path = window.location.pathname.toLowerCase();
+    if (host.includes('quizlet.live') || path.includes('/live')) return 'live';
+    if (path.includes('/blast')) return 'blast';
     if (path.includes('/learn')) return 'learn';
     if (path.includes('/test')) return 'test';
     if (path.includes('/match') || path.includes('/micromatch')) return 'match';
@@ -579,28 +582,47 @@
   }
 
   /**
-   * Detect visible tiles in Match mode.
+   * Detect visible tiles in Match / Multiplayer Match mode.
    */
   function findMatchTiles() {
     const selectors = [
       '[data-testid*="match"] [role="button"]',
       '.MatchModeQuestionGridBoard-tile',
       '[class*="MatchMode"] [role="button"]',
-      '[class*="MatchTile"]'
+      '[class*="MultiplayerMatch"] [role="button"]',
+      '[class*="MultiplayerMatch"] button',
+      '[class*="MatchTile"]',
+      '[class*="MatchCard"]',
+      '[data-testid*="tile"]'
     ];
+
+    const isUsableTile = (el) => {
+      if (!isVisible(el)) return false;
+      if (el.getAttribute('aria-disabled') === 'true' || el.disabled) return false;
+      const style = window.getComputedStyle(el);
+      if (style.pointerEvents === 'none') return false;
+      const txt = cleanDomText(el);
+      if (!txt) return false;
+      if (/^(start game|bắt đầu|play again|chơi lại|quit|thoát|pause|tạm dừng)$/i.test(txt)) return false;
+      return true;
+    };
 
     let tiles = [];
     for (const sel of selectors) {
-      const found = Array.from(document.querySelectorAll(sel)).filter((el) => {
-        if (!isVisible(el)) return false;
-        if (el.getAttribute('aria-disabled') === 'true') return false;
-        const style = window.getComputedStyle(el);
-        if (style.pointerEvents === 'none') return false;
-        return cleanDomText(el).length > 0;
-      });
+      const found = dedupeNestedElements(Array.from(document.querySelectorAll(sel)).filter(isUsableTile));
       if (found.length >= 2) {
         tiles = found;
         break;
+      }
+    }
+
+    // Structural fallback on Match / Multiplayer Match pages
+    if (tiles.length < 2 && detectMode() === 'match') {
+      const candidates = dedupeNestedElements(
+        Array.from(document.querySelectorAll('main button, main [role="button"]')).filter(isUsableTile)
+      );
+      if (candidates.length >= 4 && candidates.length <= 24) {
+        tiles = candidates;
       }
     }
 
@@ -612,6 +634,158 @@
   }
 
   /**
+   * Detect current question and answer options in Quizlet Live (individual or team mode).
+   */
+  function findLiveQuestion(root = document) {
+    const optionSelectors = [
+      '[data-testid^="option-"]',
+      '[data-testid*="answer-option"]',
+      '[class*="StudentAnswerOption"]',
+      '[class*="LiveGameAnswerOption"]',
+      '[class*="AnswerOption"]',
+      'main button',
+      'main [role="button"]'
+    ];
+
+    let options = [];
+    for (const sel of optionSelectors) {
+      const found = dedupeNestedElements(
+        Array.from(root.querySelectorAll(sel)).filter((el) => {
+          if (!isValidOptionButton(el)) return false;
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+          const txt = cleanDomText(el);
+          if (/^(leave|exit|thoát|join|tham gia|start|bắt đầu|ready|sẵn sàng|copy|share|chia sẻ)$/i.test(txt)) {
+            return false;
+          }
+          return true;
+        })
+      );
+      if (found.length >= 2 && found.length <= 8) {
+        options = found;
+        break;
+      }
+    }
+
+    if (options.length < 2) return null;
+
+    const optionSet = new Set(options);
+    const promptSelectors = [
+      '[data-testid*="prompt"]',
+      '[data-testid*="question"]',
+      '[class*="StudentPrompt"]',
+      '[class*="LiveGameStudentPrompt"]',
+      '[class*="Prompt"]',
+      '.FormattedText',
+      '.TermText',
+      'main h1',
+      'main h2',
+      'main h3'
+    ];
+
+    let promptEl = null;
+    let promptText = '';
+    for (const sel of promptSelectors) {
+      const els = Array.from(root.querySelectorAll(sel)).filter((el) => {
+        if (!isVisible(el)) return false;
+        if (optionSet.has(el) || el.closest('button, [role="button"]')) return false;
+        if (options.some((opt) => el.contains(opt))) return false;
+        const t = cleanDomText(el);
+        return t && !isUiLabel(t) && !/^(quizlet live|team|solo|waiting|đang chờ|streak|score|điểm)$/i.test(t);
+      });
+      if (els.length > 0) {
+        promptEl = els[0];
+        promptText = cleanDomText(els[0]);
+        break;
+      }
+    }
+
+    if (!promptText) return null;
+
+    return {
+      promptEl,
+      promptText,
+      options: options.map((el) => ({ element: el, text: cleanDomText(el) }))
+    };
+  }
+
+  /**
+   * Detect current prompt and moving clickable targets (asteroids/bubbles) in Quizlet Blast.
+   */
+  function findBlastQuestion(root = document, clickedTargets = null) {
+    const targetSelectors = [
+      '[data-testid*="asteroid"]',
+      '[data-testid*="target"]',
+      '[class*="Asteroid"]',
+      '[class*="BlastTarget"]',
+      '[class*="Blast"] button',
+      '[class*="Blast"] [role="button"]',
+      'main button',
+      'main [role="button"]'
+    ];
+
+    const isUsableTarget = (el) => {
+      if (!isVisible(el)) return false;
+      if (clickedTargets && clickedTargets.has(el)) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+      if (/pause|sound|audio|music|mute|settings|close|exit|quit|help/i.test(aria)) return false;
+      const txt = cleanDomText(el);
+      if (!txt || isUiLabel(txt)) return false;
+      if (/^(start|play|bắt đầu|chơi lại|play again|pause|tạm dừng|quit|thoát|resume|tiếp tục)$/i.test(txt)) {
+        return false;
+      }
+      return true;
+    };
+
+    let targets = [];
+    for (const sel of targetSelectors) {
+      const found = dedupeNestedElements(Array.from(root.querySelectorAll(sel)).filter(isUsableTarget));
+      if (found.length >= 1) {
+        targets = found;
+        break;
+      }
+    }
+
+    if (targets.length === 0) return null;
+
+    const targetSet = new Set(targets);
+    const promptSelectors = [
+      '[data-testid*="prompt"]',
+      '[data-testid*="question"]',
+      '[class*="BlastPrompt"]',
+      '[class*="Prompt"]',
+      '[class*="Question"]',
+      '.FormattedText',
+      '.TermText',
+      'main h1',
+      'main h2',
+      'main h3'
+    ];
+
+    let promptText = '';
+    for (const sel of promptSelectors) {
+      const els = Array.from(root.querySelectorAll(sel)).filter((el) => {
+        if (!isVisible(el)) return false;
+        if (targetSet.has(el) || el.closest('button, [role="button"]')) return false;
+        if (targets.some((t) => el.contains(t))) return false;
+        const t = cleanDomText(el);
+        return t && !isUiLabel(t) && !/^(score|điểm|time|thời gian|wave|round|blast)$/i.test(t);
+      });
+      if (els.length > 0) {
+        promptText = cleanDomText(els[0]);
+        break;
+      }
+    }
+
+    if (!promptText) return null;
+
+    return {
+      promptText,
+      targets: targets.map((el) => ({ element: el, text: cleanDomText(el) }))
+    };
+  }
+
+  /**
    * Count currently visible questions / match tiles on the page.
    */
   function countQuestionsOnPage() {
@@ -619,6 +793,12 @@
     if (mode === 'match') {
       const tiles = findMatchTiles();
       return Math.floor(tiles.length / 2);
+    }
+    if (mode === 'live') {
+      return findLiveQuestion(document) ? 1 : 0;
+    }
+    if (mode === 'blast') {
+      return findBlastQuestion(document) ? 1 : 0;
     }
 
     let count = 0;
@@ -729,6 +909,8 @@
     findWrittenQuestion,
     findSelectMatchingQuestion,
     findMatchTiles,
+    findLiveQuestion,
+    findBlastQuestion,
     countQuestionsOnPage,
     findContinueButton,
     findShowMoreButton,

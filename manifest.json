@@ -8,7 +8,8 @@
     "activeTab"
   ],
   "host_permissions": [
-    "*://quizlet.com/*"
+    "*://quizlet.com/*",
+    "*://quizlet.live/*"
   ],
   "icons": {
     "16": "icons/icon16.png",
@@ -27,7 +28,8 @@
   "content_scripts": [
     {
       "matches": [
-        "*://quizlet.com/*"
+        "*://quizlet.com/*",
+        "*://quizlet.live/*"
       ],
       "js": [
         "src/utils/matcher.js",

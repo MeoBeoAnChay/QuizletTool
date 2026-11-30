@@ -10,7 +10,9 @@ Tiện ích Chrome (Manifest V3) giúp tra cứu nhanh bộ thẻ Quizlet và t�
   - **Trắc nghiệm (Learn / Test)**: Tự động khớp câu hỏi hai chiều (`Term → Definition` hoặc `Definition → Term`), highlight và click đáp án đúng.
   - **Tự luận / Điền từ (Learn / Test / Write / Spell)**: Tự động điền đáp án vào ô nhập (tương thích React input) và nhấn gửi.
   - **Đúng / Sai (Test)**: Kiểm tra cặp `Term ↔ Definition` và chọn `True` / `False`.
-  - **Ghép thẻ (Match)**: Tự động tìm tất cả các cặp đang hiển thị và click ghép lần lượt theo tốc độ tùy chỉnh.
+  - **Ghép thẻ (Match / Multiplayer Match)**: Tự động tìm tất cả các cặp đang hiển thị và click ghép lần lượt theo tốc độ tùy chỉnh.
+  - **Quizlet Live (`quizlet.com/live` & `quizlet.live`)**: Tự động chọn đáp án trên màn hình của bạn; ở chế độ Team, nếu đáp án nằm ở màn hình đồng đội thì tool tự động bỏ qua để không làm mất streak.
+  - **Blast**: Tự động nhận diện câu hỏi và bắn mục tiêu đang di chuyển khớp đáp án.
 - **HUD nổi & Phím tắt tiện lợi**:
   - `Alt + Q`: Bật / Tắt chế độ Auto-Answer.
   - `Alt + A`: Trả lời ngay 1 câu hiện tại.
