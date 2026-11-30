@@ -619,7 +619,11 @@
     // Structural fallback on Match / Multiplayer Match pages
     if (tiles.length < 2 && detectMode() === 'match') {
       const candidates = dedupeNestedElements(
-        Array.from(document.querySelectorAll('main button, main [role="button"]')).filter(isUsableTile)
+        Array.from(document.querySelectorAll('main button, main [role="button"], button, [role="button"]')).filter((el) => {
+          if (!isUsableTile(el)) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.top > 55 && rect.width >= 60 && rect.height >= 40;
+        })
       );
       if (candidates.length >= 4 && candidates.length <= 24) {
         tiles = candidates;
@@ -637,28 +641,30 @@
    * Detect current question and answer options in Quizlet Live (individual or team mode).
    */
   function findLiveQuestion(root = document) {
+    const isLiveOption = (el) => {
+      if (!isValidOptionButton(el)) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 50 || rect.width < 80 || rect.height < 32) return false;
+      const txt = cleanDomText(el);
+      if (/^(leave|exit|thoát|join|tham gia|start|bắt đầu|ready|sẵn sàng|copy|share|chia sẻ|\d+\s*\/\s*\d+)$/i.test(txt)) {
+        return false;
+      }
+      return true;
+    };
+
     const optionSelectors = [
       '[data-testid^="option-"]',
       '[data-testid*="answer-option"]',
       '[class*="StudentAnswerOption"]',
       '[class*="LiveGameAnswerOption"]',
-      '[class*="AnswerOption"]',
-      'main button',
-      'main [role="button"]'
+      '[class*="AnswerOption"]'
     ];
 
     let options = [];
     for (const sel of optionSelectors) {
       const found = dedupeNestedElements(
-        Array.from(root.querySelectorAll(sel)).filter((el) => {
-          if (!isValidOptionButton(el)) return false;
-          if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-          const txt = cleanDomText(el);
-          if (/^(leave|exit|thoát|join|tham gia|start|bắt đầu|ready|sẵn sàng|copy|share|chia sẻ)$/i.test(txt)) {
-            return false;
-          }
-          return true;
-        })
+        Array.from(root.querySelectorAll(sel)).filter(isLiveOption)
       );
       if (found.length >= 2 && found.length <= 8) {
         options = found;
@@ -666,9 +672,74 @@
       }
     }
 
+    // Fallback 1: Group button / [role="button"] / [tabindex="0"] by shared parent or grandparent
+    if (options.length < 2) {
+      const candidates = dedupeNestedElements(
+        Array.from(root.querySelectorAll('button, [role="button"], [tabindex="0"]')).filter(isLiveOption)
+      );
+      for (const level of [1, 2]) {
+        const byAnc = new Map();
+        for (const el of candidates) {
+          const anc = level === 1 ? el.parentElement : el.parentElement?.parentElement;
+          if (!anc || anc === document.body) continue;
+          if (!byAnc.has(anc)) byAnc.set(anc, []);
+          byAnc.get(anc).push(el);
+        }
+        for (const group of byAnc.values()) {
+          if (group.length >= 2 && group.length <= 8) {
+            options = group;
+            break;
+          }
+        }
+        if (options.length >= 2) break;
+      }
+    }
+
+    // Fallback 2: Clickable <div> cards (cursor: pointer) grouped by parent/grandparent
+    if (options.length < 2) {
+      const pointerDivs = dedupeNestedElements(
+        Array.from(root.querySelectorAll('div')).filter((el) => {
+          if (!isLiveOption(el)) return false;
+          if (el.querySelector('button, [role="button"]')) return false;
+          const style = window.getComputedStyle(el);
+          return style.cursor === 'pointer';
+        })
+      );
+      for (const level of [1, 2]) {
+        const byAnc = new Map();
+        for (const el of pointerDivs) {
+          const anc = level === 1 ? el.parentElement : el.parentElement?.parentElement;
+          if (!anc || anc === document.body) continue;
+          if (!byAnc.has(anc)) byAnc.set(anc, []);
+          byAnc.get(anc).push(el);
+        }
+        for (const group of byAnc.values()) {
+          if (group.length >= 2 && group.length <= 6) {
+            options = group;
+            break;
+          }
+        }
+        if (options.length >= 2) break;
+      }
+    }
+
     if (options.length < 2) return null;
 
     const optionSet = new Set(options);
+    const optionsTop = Math.min(...options.map((o) => o.getBoundingClientRect().top));
+
+    const isPromptCandidate = (el) => {
+      if (!isVisible(el)) return false;
+      if (optionSet.has(el) || el.closest('button, [role="button"]')) return false;
+      if (options.some((opt) => el.contains(opt) || opt.contains(el))) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 55 || rect.bottom > optionsTop + 25) return false;
+      const t = cleanDomText(el);
+      if (!t || isUiLabel(t)) return false;
+      if (/^(quizlet live|team|solo|waiting|đang chờ|streak|score|điểm|\d+\s*\/\s*\d+)$/i.test(t)) return false;
+      return true;
+    };
+
     const promptSelectors = [
       '[data-testid*="prompt"]',
       '[data-testid*="question"]',
@@ -677,26 +748,40 @@
       '[class*="Prompt"]',
       '.FormattedText',
       '.TermText',
-      'main [role="heading"]',
-      'main h1',
-      'main h2',
-      'main h3'
+      '[role="heading"]',
+      'h1',
+      'h2',
+      'h3'
     ];
 
     let promptEl = null;
     let promptText = '';
     for (const sel of promptSelectors) {
-      const els = Array.from(root.querySelectorAll(sel)).filter((el) => {
-        if (!isVisible(el)) return false;
-        if (optionSet.has(el) || el.closest('button, [role="button"]')) return false;
-        if (options.some((opt) => el.contains(opt))) return false;
-        const t = cleanDomText(el);
-        return t && !isUiLabel(t) && !/^(quizlet live|team|solo|waiting|đang chờ|streak|score|điểm)$/i.test(t);
-      });
+      const els = Array.from(root.querySelectorAll(sel)).filter(isPromptCandidate);
       if (els.length > 0) {
         promptEl = els[0];
         promptText = cleanDomText(els[0]);
         break;
+      }
+    }
+
+    // Fallback: pick largest-font visible text block located above the options grid
+    if (!promptText) {
+      const leafBlocks = Array.from(root.querySelectorAll('div, span, p, h1, h2, h3, h4')).filter((el) => {
+        if (!isPromptCandidate(el)) return false;
+        if (el.children.length > 0 && Array.from(el.children).some((c) => cleanDomText(c).length > 0)) {
+          return false;
+        }
+        return true;
+      });
+      if (leafBlocks.length > 0) {
+        leafBlocks.sort((a, b) => {
+          const fsB = parseFloat(window.getComputedStyle(b).fontSize) || 0;
+          const fsA = parseFloat(window.getComputedStyle(a).fontSize) || 0;
+          return fsB - fsA;
+        });
+        promptEl = leafBlocks[0];
+        promptText = cleanDomText(leafBlocks[0]);
       }
     }
 
@@ -721,13 +806,17 @@
       '[class*="Blast"] button',
       '[class*="Blast"] [role="button"]',
       'main button',
-      'main [role="button"]'
+      'main [role="button"]',
+      'button',
+      '[role="button"]'
     ];
 
     const isUsableTarget = (el) => {
       if (!isVisible(el)) return false;
       if (clickedTargets && clickedTargets.has(el)) return false;
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 50 || rect.width < 40 || rect.height < 24) return false;
       const aria = (el.getAttribute('aria-label') || '').toLowerCase();
       if (/pause|sound|audio|music|mute|settings|close|exit|quit|help/i.test(aria)) return false;
       const txt = cleanDomText(el);
@@ -758,10 +847,10 @@
       '[class*="Question"]',
       '.FormattedText',
       '.TermText',
-      'main [role="heading"]',
-      'main h1',
-      'main h2',
-      'main h3'
+      '[role="heading"]',
+      'h1',
+      'h2',
+      'h3'
     ];
 
     let promptText = '';
