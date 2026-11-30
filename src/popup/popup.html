@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quizlet Quick Answer</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="logo">⚡ Quizlet Quick Answer</div>
+      <span class="badge" id="tab-mode">--</span>
+    </header>
+
+    <section class="card">
+      <div class="row">
+        <span class="label">Bộ thẻ đang dùng:</span>
+        <strong id="active-count">0 thẻ</strong>
+      </div>
+      <select id="set-select" class="select"></select>
+      <div class="btn-row">
+        <button id="scan-btn" class="btn btn-secondary">Quét trang Quizlet</button>
+        <button id="copy-tsv-btn" class="btn btn-secondary">Copy TSV</button>
+      </div>
+      <button id="delete-set-btn" class="btn btn-danger full-width">Xóa bộ thẻ này</button>
+    </section>
+
+    <section class="card">
+      <div class="btn-row">
+        <button id="auto-btn" class="btn btn-primary">Auto: TẮT</button>
+        <button id="solve-btn" class="btn btn-secondary">Trả lời 1 câu</button>
+      </div>
+      <div class="slider-row">
+        <span>Độ trễ:</span>
+        <input type="range" id="delay-range" min="150" max="2000" step="50" value="500" />
+        <span id="delay-label">500ms</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <label class="label" for="search-input">Tra cứu nhanh đáp án:</label>
+      <input type="text" id="search-input" class="input" placeholder="Nhập từ khóa câu hỏi..." />
+      <div id="search-results" class="search-results"></div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <label class="label" for="import-text">Nhập thủ công (Export Quizlet):</label>
+        <select id="sep-select" class="select-sm">
+          <option value="tab">Tab (\t)</option>
+          <option value=" - ">Gạch ngang ( - )</option>
+          <option value=": ">Hai chấm (: )</option>
+          <option value=";">Chấm phẩy (;)</option>
+        </select>
+      </div>
+      <textarea id="import-text" class="textarea" rows="4" placeholder="Dán danh sách Term [Tab] Definition vào đây..."></textarea>
+      <input type="text" id="import-title" class="input" placeholder="Tên bộ thẻ (tùy chọn)" />
+      <button id="import-btn" class="btn btn-primary full-width">Lưu bộ thẻ đã dán</button>
+    </section>
+
+    <div id="toast" class="toast"></div>
+  </div>
+
+  <script src="../utils/matcher.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
