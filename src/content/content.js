@@ -233,7 +233,10 @@
 
   async function scanAndSaveCurrentPage(manual = false) {
     const mergedMap = new Map();
+    const isGameMode = state.mode === 'live' || state.mode === 'blast' || state.mode === 'match';
+
     function collectScraped() {
+      if (isGameMode) return;
       const batch = Sel.scrapeStudySetFromPage();
       for (const c of batch) {
         const key = `${Matcher.normalizeText(c.term)}|||${Matcher.normalizeText(c.definition)}`;
@@ -270,7 +273,7 @@
         y += step;
       }
       window.scrollTo(0, prevY);
-    } else if (manual) {
+    } else if (manual && !isGameMode) {
       const showMoreBtn = Sel.findShowMoreButton();
       if (showMoreBtn) {
         Sel.simulateClick(showMoreBtn);
@@ -280,7 +283,8 @@
     }
 
     // Try API fetch to get ALL cards (bypass lazy-loading)
-    const urlSetId = Matcher.extractSetIdFromUrl(window.location.href) || state.setId || 'custom_default';
+    const directUrlSetId = Matcher.extractSetIdFromUrl(window.location.href);
+    const urlSetId = directUrlSetId || (!isGameMode ? (state.setId || 'custom_default') : null);
     if (urlSetId && urlSetId !== 'custom_default') {
       try {
         setStatus(`Đang tải thẻ từ API (Set ${urlSetId})...`);
@@ -299,7 +303,7 @@
 
     const scraped = Array.from(mergedMap.values());
 
-    if (scraped.length > 0) {
+    if (scraped.length > 0 && urlSetId) {
       await saveCardsForSet(urlSetId, scraped);
     }
 
