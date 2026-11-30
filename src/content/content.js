@@ -22,60 +22,79 @@
   let hudEls = null;
   let solvedElements = new WeakSet();
 
+  function isContextValid() {
+    return typeof chrome !== 'undefined' && Boolean(chrome.runtime && chrome.runtime.id);
+  }
+
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   async function loadStateFromStorage() {
-    const data = await chrome.storage.local.get(['qqaSettings', 'qqaSets', 'qqaActiveSetId']);
-    if (data.qqaSettings) {
-      state.autoEnabled = Boolean(data.qqaSettings.autoEnabled);
-      state.highlightOnly = Boolean(data.qqaSettings.highlightOnly);
-      state.delayMs = Number(data.qqaSettings.delayMs) || 500;
-      state.collapsed = Boolean(data.qqaSettings.collapsed);
-    }
+    if (!isContextValid()) return;
+    try {
+      const data = await chrome.storage.local.get(['qqaSettings', 'qqaSets', 'qqaActiveSetId']);
+      if (data.qqaSettings) {
+        state.autoEnabled = Boolean(data.qqaSettings.autoEnabled);
+        state.highlightOnly = Boolean(data.qqaSettings.highlightOnly);
+        state.delayMs = Number(data.qqaSettings.delayMs) || 500;
+        state.collapsed = Boolean(data.qqaSettings.collapsed);
+      }
 
-    const urlSetId = Matcher.extractSetIdFromUrl(window.location.href);
-    const sets = data.qqaSets || {};
-    const targetId = urlSetId || data.qqaActiveSetId || null;
-    state.setId = targetId;
+      const urlSetId = Matcher.extractSetIdFromUrl(window.location.href);
+      const sets = data.qqaSets || {};
+      const targetId = urlSetId || data.qqaActiveSetId || null;
+      state.setId = targetId;
 
-    if (targetId && sets[targetId] && Array.isArray(sets[targetId].cards)) {
-      state.cards = sets[targetId].cards;
-    } else if (data.qqaActiveSetId && sets[data.qqaActiveSetId]) {
-      state.setId = data.qqaActiveSetId;
-      state.cards = sets[data.qqaActiveSetId].cards || [];
-    } else {
-      state.cards = [];
+      if (targetId && sets[targetId] && Array.isArray(sets[targetId].cards)) {
+        state.cards = sets[targetId].cards;
+      } else if (data.qqaActiveSetId && sets[data.qqaActiveSetId]) {
+        state.setId = data.qqaActiveSetId;
+        state.cards = sets[data.qqaActiveSetId].cards || [];
+      } else {
+        state.cards = [];
+      }
+    } catch (_) {
+      // Ignore invalidated extension context after reload
     }
   }
 
   async function saveSettings() {
-    await chrome.storage.local.set({
-      qqaSettings: {
-        autoEnabled: state.autoEnabled,
-        highlightOnly: state.highlightOnly,
-        delayMs: state.delayMs,
-        collapsed: state.collapsed
-      }
-    });
+    if (!isContextValid()) return;
+    try {
+      await chrome.storage.local.set({
+        qqaSettings: {
+          autoEnabled: state.autoEnabled,
+          highlightOnly: state.highlightOnly,
+          delayMs: state.delayMs,
+          collapsed: state.collapsed
+        }
+      });
+    } catch (_) {
+      // Ignore invalidated extension context after reload
+    }
   }
 
   async function saveCardsForSet(setId, cards, title) {
+    if (!isContextValid()) return;
     if (!setId || !Array.isArray(cards) || cards.length === 0) return;
-    const data = await chrome.storage.local.get(['qqaSets']);
-    const sets = data.qqaSets || {};
-    sets[setId] = {
-      title: title || document.title.replace(/\s*\|\s*Quizlet.*$/i, '').trim() || `Set ${setId}`,
-      cards,
-      updatedAt: Date.now()
-    };
-    await chrome.storage.local.set({
-      qqaSets: sets,
-      qqaActiveSetId: setId
-    });
-    state.setId = setId;
-    state.cards = cards;
+    try {
+      const data = await chrome.storage.local.get(['qqaSets']);
+      const sets = data.qqaSets || {};
+      sets[setId] = {
+        title: title || document.title.replace(/\s*\|\s*Quizlet.*$/i, '').trim() || `Set ${setId}`,
+        cards,
+        updatedAt: Date.now()
+      };
+      await chrome.storage.local.set({
+        qqaSets: sets,
+        qqaActiveSetId: setId
+      });
+      state.setId = setId;
+      state.cards = cards;
+    } catch (_) {
+      // Ignore invalidated extension context after reload
+    }
   }
 
   function setStatus(message) {
@@ -673,31 +692,37 @@
       }
 
       if (msg.type === 'SCAN_PAGE') {
-        scanAndSaveCurrentPage(true).then((count) => {
-          sendResponse({ count, questionCount: Sel.countQuestionsOnPage(), setId: state.setId });
-        });
+        scanAndSaveCurrentPage(true)
+          .then((count) => {
+            sendResponse({ count, questionCount: Sel.countQuestionsOnPage(), setId: state.setId });
+          })
+          .catch(() => sendResponse({ count: 0, questionCount: 0, setId: state.setId }));
         return true;
       }
 
       if (msg.type === 'SOLVE_ONCE') {
-        solveCurrentStep(true).then(() => sendResponse({ ok: true }));
+        solveCurrentStep(true)
+          .then(() => sendResponse({ ok: true }))
+          .catch(() => sendResponse({ ok: false }));
         return true;
       }
 
       if (msg.type === 'UPDATE_SETTINGS') {
-        loadStateFromStorage().then(() => {
-          if (typeof msg.delayMs === 'number') state.delayMs = msg.delayMs;
-          if (typeof msg.autoEnabled === 'boolean') {
-            if (msg.autoEnabled) {
-              startAutoRun();
+        loadStateFromStorage()
+          .then(() => {
+            if (typeof msg.delayMs === 'number') state.delayMs = msg.delayMs;
+            if (typeof msg.autoEnabled === 'boolean') {
+              if (msg.autoEnabled) {
+                startAutoRun();
+              } else {
+                stopAutoRun('Đã dừng từ Popup.');
+              }
             } else {
-              stopAutoRun('Đã dừng từ Popup.');
+              updateHud();
             }
-          } else {
-            updateHud();
-          }
-          sendResponse({ ok: true });
-        });
+            sendResponse({ ok: true });
+          })
+          .catch(() => sendResponse({ ok: false }));
         return true;
       }
     });
@@ -719,7 +744,12 @@
     }
 
     // Handle SPA route changes
-    setInterval(async () => {
+    const routeTimer = setInterval(async () => {
+      if (!isContextValid()) {
+        clearInterval(routeTimer);
+        state.autoEnabled = false;
+        return;
+      }
       if (window.location.href !== state.lastUrl) {
         state.lastUrl = window.location.href;
         state.mode = Sel.detectMode();
