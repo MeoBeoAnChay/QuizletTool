@@ -128,6 +128,138 @@
       // Ignore JSON parse errors
     }
 
+    // Strategy 4: Fetch study set data from Quizlet API if URL contains a set ID
+    // (this is async, but scrapeStudySetFromPage is sync – so we store a promise
+    //  and the caller can await fetchStudySetFromApi() separately)
+
+    // Strategy 5: Parse all visible two-column rows (generic table / list fallback)
+    if (cards.length === 0) {
+      const allTermTexts = document.querySelectorAll('.TermText, .FormattedText');
+      if (allTermTexts.length >= 2) {
+        // Group by closest shared parent (term-card row)
+        const parentGroups = new Map();
+        for (const el of allTermTexts) {
+          const p = el.parentElement?.parentElement || el.parentElement;
+          if (!p) continue;
+          if (!parentGroups.has(p)) parentGroups.set(p, []);
+          parentGroups.get(p).push(el);
+        }
+        for (const group of parentGroups.values()) {
+          if (group.length >= 2) {
+            addCard(group[0].innerText, group[1].innerText);
+          }
+        }
+
+        // Fallback: sequential pairs if grouping didn't work
+        if (cards.length === 0) {
+          for (let i = 0; i + 1 < allTermTexts.length; i += 2) {
+            addCard(allTermTexts[i].innerText, allTermTexts[i + 1].innerText);
+          }
+        }
+      }
+    }
+
+    return cards;
+  }
+
+  /**
+   * Async: Fetch study set cards from Quizlet's internal API endpoint.
+   * This gets ALL cards regardless of lazy-loading / scroll position.
+   * @param {string} setId
+   * @returns {Promise<Array<{term: string, definition: string}>>}
+   */
+  async function fetchStudySetFromApi(setId) {
+    if (!setId) return [];
+    const cards = [];
+    const seen = new Set();
+
+    function addCard(term, definition) {
+      const t = (term || '').replace(/\s+/g, ' ').trim();
+      const d = (definition || '').replace(/\s+/g, ' ').trim();
+      if (!t || !d) return;
+      const key = `${t.toLowerCase()}|||${d.toLowerCase()}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        cards.push({ term: t, definition: d });
+      }
+    }
+
+    // Helper to deep-walk a JSON object and extract cards from various formats
+    function extractCardsFromJson(json) {
+      const stack = [json];
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (!node || typeof node !== 'object') continue;
+        if (Array.isArray(node)) {
+          for (const item of node) stack.push(item);
+          continue;
+        }
+        // Format: { word, definition }
+        if (typeof node.word === 'string' && typeof node.definition === 'string') {
+          addCard(node.word, node.definition);
+        }
+        // Format: { cardSides: [{ media: [{ plainText }] }, ...] }
+        if (Array.isArray(node.cardSides) && node.cardSides.length >= 2) {
+          const side0 = node.cardSides[0]?.media?.[0]?.plainText;
+          const side1 = node.cardSides[1]?.media?.[0]?.plainText;
+          if (side0 && side1) addCard(side0, side1);
+        }
+        // Format: { term: { _text }, definition: { _text } } or { front, back }
+        if (typeof node.front === 'string' && typeof node.back === 'string') {
+          addCard(node.front, node.back);
+        }
+        for (const val of Object.values(node)) {
+          if (val && typeof val === 'object') stack.push(val);
+        }
+      }
+    }
+
+    // Quizlet exposes study set data at multiple API-like endpoints
+    const urls = [
+      `https://quizlet.com/webapi/3.4/studiable-item-documents?filters%5BstudiableContainerId%5D=${setId}&filters%5BstudiableContainerType%5D=1&perPage=500&page=1`,
+      `https://quizlet.com/webapi/3.2/sets/${setId}/terms?limit=500`,
+      `https://quizlet.com/webapi/3.4/sets/${setId}?include=terms`,
+      `https://quizlet.com/webapi/3.2/studiable-item-documents?filters%5BstudiableContainerId%5D=${setId}&filters%5BstudiableContainerType%5D=1&perPage=500&page=1`
+    ];
+
+    for (const url of urls) {
+      try {
+        const resp = await fetch(url, {
+          credentials: 'include',
+          headers: { 'Accept': 'application/json' }
+        });
+        if (!resp.ok) continue;
+        const json = await resp.json();
+        extractCardsFromJson(json);
+
+        // Handle pagination: check if there are more pages
+        if (json.responses) {
+          for (const r of json.responses) {
+            const paging = r?.paging;
+            if (paging && paging.page < paging.totalPages) {
+              for (let page = 2; page <= paging.totalPages && page <= 10; page++) {
+                try {
+                  const pageUrl = url.replace(/page=\d+/, `page=${page}`);
+                  const pageResp = await fetch(pageUrl, {
+                    credentials: 'include',
+                    headers: { 'Accept': 'application/json' }
+                  });
+                  if (pageResp.ok) {
+                    const pageJson = await pageResp.json();
+                    extractCardsFromJson(pageJson);
+                  }
+                } catch (_) { /* skip page */ }
+              }
+            }
+          }
+        }
+
+        if (cards.length > 0) break;
+      } catch (_) {
+        // Network/CORS error, try next URL
+      }
+    }
+
     return cards;
   }
 
@@ -590,6 +722,7 @@
     cleanDomText,
     detectMode,
     scrapeStudySetFromPage,
+    fetchStudySetFromApi,
     findPromptElement,
     findMultipleChoice,
     findTrueFalseQuestion,

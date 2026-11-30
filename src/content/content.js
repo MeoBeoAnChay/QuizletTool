@@ -260,8 +260,25 @@
       }
     }
 
-    const scraped = Array.from(mergedMap.values());
+    // Try API fetch to get ALL cards (bypass lazy-loading)
     const urlSetId = Matcher.extractSetIdFromUrl(window.location.href) || state.setId || 'custom_default';
+    if (urlSetId && urlSetId !== 'custom_default') {
+      try {
+        setStatus(`Đang tải thẻ từ API (Set ${urlSetId})...`);
+        const apiCards = await Sel.fetchStudySetFromApi(urlSetId);
+        if (apiCards.length > 0) {
+          for (const c of apiCards) {
+            const key = `${Matcher.normalizeText(c.term)}|||${Matcher.normalizeText(c.definition)}`;
+            if (!mergedMap.has(key)) mergedMap.set(key, c);
+          }
+          setStatus(`API trả về ${apiCards.length} thẻ, tổng cộng: ${mergedMap.size} thẻ.`);
+        }
+      } catch (e) {
+        console.warn('[QQA] API fetch failed:', e);
+      }
+    }
+
+    const scraped = Array.from(mergedMap.values());
 
     if (scraped.length > 0) {
       await saveCardsForSet(urlSetId, scraped);
