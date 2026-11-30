@@ -134,10 +134,18 @@
     const root = document.createElement('div');
     root.id = Sel.HUD_ROOT_ID;
 
+    const logoUrl = isContextValid() ? chrome.runtime.getURL('icons/icon48.png') : '';
+
     root.innerHTML = `
       <div class="qqa-card">
         <div class="qqa-header" title="Nhấn để thu gọn / mở rộng">
-          <span class="qqa-title">⚡ Quizlet Quick Answer</span>
+          <div class="qqa-brand">
+            ${logoUrl ? `<img class="qqa-logo" src="${logoUrl}" alt="Mèo Béo" />` : ''}
+            <div class="qqa-brand-text">
+              <span class="qqa-title">Mèo Béo giúp Quizlet</span>
+              <span class="qqa-subtitle">Mạnh đẹp trai bố đời quá!!!</span>
+            </div>
+          </div>
           <span class="qqa-badge" id="qqa-mode-badge">SET</span>
         </div>
         <div class="qqa-body">

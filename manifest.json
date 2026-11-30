@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Quizlet Quick Answer",
+  "name": "Mèo Béo giúp Quizlet",
   "version": "1.0.0",
-  "description": "Tra cứu nhanh bộ thẻ Quizlet và tự động chọn/điền đáp án cho các chế độ Learn, Test, Match và Flashcards.",
+  "description": "Mạnh đẹp trai bố đời quá!!! Tự động quét thẻ và chọn/điền đáp án Quizlet (Learn, Test, Match, Live, Blast).",
   "permissions": [
     "storage",
     "activeTab"
@@ -23,8 +23,19 @@
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     },
-    "default_title": "Quizlet Quick Answer"
+    "default_title": "Mèo Béo giúp Quizlet"
   },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/*.png"
+      ],
+      "matches": [
+        "*://quizlet.com/*",
+        "*://quizlet.live/*"
+      ]
+    }
+  ],
   "content_scripts": [
     {
       "matches": [
